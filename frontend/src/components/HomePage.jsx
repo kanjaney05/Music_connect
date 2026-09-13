@@ -5,6 +5,7 @@ export default function HomePage({
   currentUser,
   canRequest,
   publicServiceProviders = [],
+  publicEvents = [],
   onContactProvider,
   performanceRequests = [],
   serviceProfiles = [],
@@ -12,6 +13,16 @@ export default function HomePage({
 }) {
   const isConsumer = currentUser?.role === 'CONSUMER'
   const isServiceProvider = currentUser?.role === 'SERV-PROVIDER'
+  const [audienceForm, setAudienceForm] = useState({
+    event_id: '',
+    provider_id: '',
+    audience_name: '',
+    audience_email: '',
+    relationship: '',
+    message: '',
+  })
+  const [audienceMessage, setAudienceMessage] = useState('')
+  const [isSubmittingAudienceForm, setIsSubmittingAudienceForm] = useState(false)
   const requestedEvents = isConsumer
     ? [...performanceRequests].sort(
         (left, right) =>
@@ -60,6 +71,34 @@ export default function HomePage({
     }
 
     return location || zipCode || 'Location not listed'
+  }
+
+  async function handleAudienceSubmit(event) {
+    event.preventDefault()
+    setAudienceMessage('')
+    setIsSubmittingAudienceForm(true)
+    try {
+      const response = await fetch('/api/public/audience-invitations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...audienceForm,
+          event_id: Number(audienceForm.event_id),
+          provider_id: Number(audienceForm.provider_id),
+        }),
+      })
+      const payload = await response.json().catch(() => null)
+      if (!response.ok) {
+        setAudienceMessage(payload?.detail || 'Could not submit your invitation request.')
+        return
+      }
+      setAudienceForm({ event_id: '', provider_id: '', audience_name: '', audience_email: '', relationship: '', message: '' })
+      setAudienceMessage('Your invitation request was sent to the event host and service provider.')
+    } catch {
+      setAudienceMessage('Unable to contact the server. Please try again.')
+    } finally {
+      setIsSubmittingAudienceForm(false)
+    }
   }
 
   if (!isLanding) {
@@ -114,6 +153,40 @@ export default function HomePage({
             <div className="loading-state">{isLoading ? 'Loading community network…' : 'Community data unavailable.'}</div>
           )}
         </div>
+      </section>
+
+      <section className="card form-card audience-invitation-card section-anchor">
+        <div className="section-head">
+          <p className="eyebrow">Audience invitation</p>
+          <h2>Ask to be invited to an event</h2>
+          <p className="hero-text">Tell the event host and service provider how you are connected to the event or performer.</p>
+        </div>
+        <form className="stack-form" onSubmit={handleAudienceSubmit}>
+          <div className="field-grid">
+            <label>
+              Event
+              <select value={audienceForm.event_id} onChange={(event) => setAudienceForm({ ...audienceForm, event_id: event.target.value })} required>
+                <option value="">Select an event</option>
+                {publicEvents.map((event) => <option key={event.id} value={event.id}>{event.title} · {event.event_date}</option>)}
+              </select>
+            </label>
+            <label>
+              Service provider
+              <select value={audienceForm.provider_id} onChange={(event) => setAudienceForm({ ...audienceForm, provider_id: event.target.value })} required>
+                <option value="">Select a provider</option>
+                {publicServiceProviders.map((provider) => <option key={provider.id} value={provider.id}>{provider.full_name} · {provider.instrument}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="field-grid">
+            <label>Name<input value={audienceForm.audience_name} onChange={(event) => setAudienceForm({ ...audienceForm, audience_name: event.target.value })} required /></label>
+            <label>Email<input type="email" value={audienceForm.audience_email} onChange={(event) => setAudienceForm({ ...audienceForm, audience_email: event.target.value })} required /></label>
+          </div>
+          <label>Relation to the service provider or event host<input value={audienceForm.relationship} onChange={(event) => setAudienceForm({ ...audienceForm, relationship: event.target.value })} placeholder="For example, friend, family member, or colleague" required /></label>
+          <label>Message<textarea value={audienceForm.message} onChange={(event) => setAudienceForm({ ...audienceForm, message: event.target.value })} placeholder="Why would you like to attend?" /></label>
+          {audienceMessage ? <p className="role-chip-inline">{audienceMessage}</p> : null}
+          <button className="button primary" type="submit" disabled={isSubmittingAudienceForm || publicEvents.length === 0 || publicServiceProviders.length === 0}>{isSubmittingAudienceForm ? 'Sending…' : 'Send invitation request'}</button>
+        </form>
       </section>
       {isConsumer ? (
         <section className="card list-card section-anchor">

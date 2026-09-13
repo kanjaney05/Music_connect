@@ -200,6 +200,30 @@ class CommunityEventRead(CommunityEventBase):
     id: int
 
 
+class AudienceInvitationCreate(BaseModel):
+    event_id: int
+    provider_id: int
+    audience_name: str = Field(min_length=2, max_length=120)
+    audience_email: str = Field(min_length=5, max_length=180)
+    relationship: str = Field(min_length=2, max_length=160)
+    message: str = Field(default="", max_length=1000)
+
+
+class AudienceInvitationRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_id: int
+    provider_id: int
+    audience_name: str
+    audience_email: str
+    relationship: str
+    message: str
+    host_contact: str
+    provider_contact: str
+    created_at: datetime
+
+
 class PerformanceRequestBase(BaseModel):
     event_type: str = Field(min_length=2, max_length=120)
     other_event: str = Field(default="", max_length=120)

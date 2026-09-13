@@ -16,6 +16,8 @@ export default function ManageServiceProfilePage({
   preferredEventTypes = [],
   canManageAvailability = false,
   serviceProfiles = [],
+  performanceRequests = [],
+  publicServiceProviders = [],
   selectedServiceProfileId = '',
   onSelectServiceProfile,
   onCreateNewProfile,
@@ -47,6 +49,39 @@ export default function ManageServiceProfilePage({
     () => serviceProfiles.find((profile) => String(profile.id) === String(selectedServiceProfileId)) || null,
     [serviceProfiles, selectedServiceProfileId],
   )
+
+  const profileStats = useMemo(
+    () => serviceProfiles.map((profile) => {
+      const profileRequests = performanceRequests.filter(
+        (performanceRequest) => String(performanceRequest.musician_id) === String(profile.id),
+      )
+      const upcomingEvents = profileRequests
+        .filter((performanceRequest) => new Date(performanceRequest.event_datetime).getTime() >= Date.now())
+        .sort((left, right) => new Date(left.event_datetime) - new Date(right.event_datetime))
+      const pastEvents = profileRequests
+        .filter((performanceRequest) => new Date(performanceRequest.event_datetime).getTime() < Date.now())
+        .sort((left, right) => new Date(right.event_datetime) - new Date(left.event_datetime))
+      const publicProfile = publicServiceProviders.find((provider) => String(provider.id) === String(profile.id))
+
+      return {
+        profile,
+        upcomingEvents,
+        pastEvents,
+        requestCount: profileRequests.length,
+        averageRating: publicProfile?.average_rating || 0,
+        ratingCount: publicProfile?.rating_count || 0,
+      }
+    }),
+    [performanceRequests, publicServiceProviders, serviceProfiles],
+  )
+
+  function formatEvent(performanceRequest) {
+    const eventLabel =
+      performanceRequest.event_type === 'Other event' && performanceRequest.other_event
+        ? performanceRequest.other_event
+        : performanceRequest.event_type
+    return `${eventLabel} · ${performanceRequest.event_datetime}`
+  }
 
   function formatDayLabel(day) {
     return new Date(`${day}T12:00:00`).toLocaleDateString(undefined, {
@@ -126,6 +161,46 @@ export default function ManageServiceProfilePage({
 
   return (
     <section className="content-grid route-page single-column-page">
+      {currentUser.role === 'SERV-PROVIDER' ? (
+        <article className="card list-card full-span-card profile-stats-card">
+          <div className="section-head">
+            <p className="eyebrow">Profile dashboard</p>
+            <h2>All profile stats</h2>
+          </div>
+          {profileStats.length > 0 ? (
+            <div className="profile-stats-grid">
+              {profileStats.map(({ profile, upcomingEvents, pastEvents, requestCount, averageRating, ratingCount }) => (
+                <article className="profile-stat-card" key={profile.id}>
+                  <div className="profile-head">
+                    <h3>{profile.full_name}</h3>
+                    <p>{profile.instrument}</p>
+                  </div>
+                  <div className="profile-stat-metrics">
+                    <strong>{ratingCount > 0 ? `${averageRating.toFixed(1)} / 5` : 'No ratings'}</strong>
+                    <span>average rating</span>
+                    <strong>{requestCount}</strong>
+                    <span>service requests</span>
+                  </div>
+                  <div className="profile-stat-events">
+                    <div>
+                      <strong>Upcoming events</strong>
+                      {upcomingEvents.length > 0 ? (
+                        <ul>{upcomingEvents.map((event) => <li key={event.id}>{formatEvent(event)}</li>)}</ul>
+                      ) : <span>None scheduled</span>}
+                    </div>
+                    <div>
+                      <strong>Past events</strong>
+                      {pastEvents.length > 0 ? (
+                        <ul>{pastEvents.map((event) => <li key={event.id}>{formatEvent(event)}</li>)}</ul>
+                      ) : <span>None recorded</span>}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : <p className="loading-state">Create a service profile to see profile stats.</p>}
+        </article>
+      ) : null}
       <article className="card form-card full-span-card profile-editor-card">
         <div className="section-head">
           <p className="eyebrow">My profile</p>

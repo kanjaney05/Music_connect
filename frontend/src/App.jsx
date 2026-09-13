@@ -169,6 +169,7 @@ function AppShell() {
   const [providerAvailabilityCalendar, setProviderAvailabilityCalendar] = useState(emptyAvailabilityCalendar)
   const [customerAvailabilityCalendar, setCustomerAvailabilityCalendar] = useState(emptyAvailabilityCalendar)
   const [publicServiceProviders, setPublicServiceProviders] = useState([])
+  const [publicEvents, setPublicEvents] = useState([])
   const [publicLoading, setPublicLoading] = useState(true)
   const [requestForm, setRequestForm] = useState(emptyRequestForm)
   const [supportIssues, setSupportIssues] = useState([])
@@ -209,6 +210,7 @@ function AppShell() {
     setProviderAvailabilityCalendar(emptyAvailabilityCalendar)
     setCustomerAvailabilityCalendar(emptyAvailabilityCalendar)
     setPublicServiceProviders([])
+    setPublicEvents([])
     setRequestForm(emptyRequestForm)
     setSupportIssues([])
     setSupportIssueForm(emptySupportIssueForm)
@@ -823,7 +825,10 @@ function AppShell() {
       setPublicLoading(true)
 
       try {
-        const providersResponse = await fetch('/api/public/service-providers')
+        const [providersResponse, eventsResponse] = await Promise.all([
+          fetch('/api/public/service-providers'),
+          fetch('/api/public/event-requests'),
+        ])
 
         if (!providersResponse.ok) {
           throw new Error('Unable to load public landing data')
@@ -832,10 +837,14 @@ function AppShell() {
         const providers = await providersResponse.json()
         if (!ignore) {
           setPublicServiceProviders(providers)
+          if (eventsResponse.ok) {
+            setPublicEvents(await eventsResponse.json())
+          }
         }
       } catch {
         if (!ignore) {
           setPublicServiceProviders([])
+          setPublicEvents([])
         }
       } finally {
         if (!ignore) {
@@ -1364,6 +1373,7 @@ function AppShell() {
               canRequest={false}
               onRequest={() => openAuthModal('login', '/request-performance')}
               publicServiceProviders={publicServiceProviders}
+              publicEvents={publicEvents}
               onContactProvider={handleContactProvider}
               isLanding
             />
@@ -1479,6 +1489,8 @@ function AppShell() {
                       preferredEventTypes={providerEventTypes}
                       canManageAvailability={canManageAvailability}
                       serviceProfiles={serviceProfiles}
+                      performanceRequests={performanceRequests}
+                      publicServiceProviders={publicServiceProviders}
                       selectedServiceProfileId={selectedServiceProfileId}
                       onSelectServiceProfile={handleSelectServiceProfile}
                       onCreateNewProfile={() => {

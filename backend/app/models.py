@@ -68,6 +68,21 @@ class CommunityEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class AudienceInvitation(Base):
+    __tablename__ = "audience_invitations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("community_events.id"), nullable=False, index=True)
+    provider_id: Mapped[int] = mapped_column(ForeignKey("service_profiles.id"), nullable=False, index=True)
+    audience_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    audience_email: Mapped[str] = mapped_column(String(180), nullable=False)
+    relationship: Mapped[str] = mapped_column(String(160), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    host_contact: Mapped[str] = mapped_column(String(180), nullable=False, default="")
+    provider_contact: Mapped[str] = mapped_column(String(180), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class PerformanceRequest(Base):
     __tablename__ = "performance_requests"
 

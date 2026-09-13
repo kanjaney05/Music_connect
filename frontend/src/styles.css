@@ -739,6 +739,59 @@ textarea {
   padding-left: 1rem;
 }
 
+.profile-stats-card {
+  overflow: hidden;
+}
+
+.profile-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+}
+
+.profile-stat-card {
+  display: grid;
+  gap: 0.85rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.62);
+}
+
+.profile-stat-metrics {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.2rem 0.7rem;
+  align-items: baseline;
+}
+
+.profile-stat-metrics strong {
+  color: var(--accent);
+}
+
+.profile-stat-metrics span,
+.profile-stat-events span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.profile-stat-events {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.profile-stat-events > div {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.profile-stat-events ul {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
 .section-head.compact {
   margin-bottom: 0.9rem;
 }

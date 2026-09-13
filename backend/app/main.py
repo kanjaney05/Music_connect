@@ -17,13 +17,15 @@ from sqlalchemy import delete, func, inspect, select, text
 from sqlalchemy.orm import Session
 
 from .database import Base, engine, get_db
-from .models import AvailabilitySlot, CommunityEvent, PerformanceRequest, ServiceProfile, ServiceProviderRating, SupportIssue, User
+from .models import AudienceInvitation, AvailabilitySlot, CommunityEvent, PerformanceRequest, ServiceProfile, ServiceProviderRating, SupportIssue, User
 from .schemas import (
     AvailabilityCalendarRead,
     AvailabilityDayRead,
     AvailabilitySlotCreate,
     AvailabilitySlotUpdate,
     AvailabilitySlotRead,
+    AudienceInvitationCreate,
+    AudienceInvitationRead,
     ApiMessage,
     AuthLoginRequest,
     AuthRegisterRequest,
@@ -1277,6 +1279,29 @@ def create_provider_rating(
 def public_event_requests(db: Session = Depends(get_db)) -> list[CommunityEvent]:
     statement = select(CommunityEvent).order_by(CommunityEvent.created_at.desc())
     return list(db.scalars(statement))
+
+
+@app.post("/api/public/audience-invitations", response_model=AudienceInvitationRead, status_code=201)
+def create_audience_invitation(
+    payload: AudienceInvitationCreate,
+    db: Session = Depends(get_db),
+) -> AudienceInvitation:
+    event = db.get(CommunityEvent, payload.event_id)
+    provider = db.get(ServiceProfile, payload.provider_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    if provider is None:
+        raise HTTPException(status_code=404, detail="Service provider not found")
+
+    invitation = AudienceInvitation(
+        **payload.model_dump(),
+        host_contact=event.contact,
+        provider_contact=provider.email,
+    )
+    db.add(invitation)
+    db.commit()
+    db.refresh(invitation)
+    return invitation
 
 
 @app.post("/api/events", response_model=CommunityEventRead, status_code=201)
