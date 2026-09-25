@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import uuid4
 from typing import Optional
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
@@ -75,11 +76,14 @@ class AudienceInvitation(Base):
     event_id: Mapped[int] = mapped_column(ForeignKey("community_events.id"), nullable=False, index=True)
     provider_id: Mapped[int] = mapped_column(ForeignKey("service_profiles.id"), nullable=False, index=True)
     audience_name: Mapped[str] = mapped_column(String(120), nullable=False)
-    audience_email: Mapped[str] = mapped_column(String(180), nullable=False)
+    audience_email: Mapped[str] = mapped_column(String(180), nullable=False, default="")
+    audience_phone: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     relationship: Mapped[str] = mapped_column(String(160), nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False, default="")
     host_contact: Mapped[str] = mapped_column(String(180), nullable=False, default="")
     provider_contact: Mapped[str] = mapped_column(String(180), nullable=False, default="")
+    approval_status: Mapped[str] = mapped_column(String(20), nullable=False, default="Pending")
+    ticket_token: Mapped[str] = mapped_column(String(80), nullable=False, default=lambda: uuid4().hex, unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
 

@@ -10,7 +10,7 @@ function buildMailLink(issue) {
   return `mailto:${issue.user_email}?subject=${subject}&body=${body}`
 }
 
-export default function AdminIssuesPage({ currentUser, supportIssues, onReplyIssue }) {
+export default function AdminIssuesPage({ currentUser, supportIssues, onReplyIssue, audienceInvitations = [], onApproveAudienceInvitation }) {
   const [drafts, setDrafts] = useState({})
 
   const sortedIssues = useMemo(() => supportIssues.slice().sort((left, right) => right.id - left.id), [supportIssues])
@@ -49,6 +49,30 @@ export default function AdminIssuesPage({ currentUser, supportIssues, onReplyIss
 
   return (
     <section className="content-grid route-page support-page-grid single-column-page">
+      <article className="card form-card full-span-card support-form-card">
+        <div className="section-head">
+          <p className="eyebrow">Event host approvals</p>
+          <h2>Audience invitation requests</h2>
+        </div>
+        <div className="card-list support-ticket-list">
+          {audienceInvitations.length > 0 ? audienceInvitations.map((invitation) => (
+            <article className="event-card support-ticket-card" key={invitation.id}>
+              <div className="event-topline">
+                <h3>{invitation.audience_name}</h3>
+                <span className="status-pill">{invitation.approval_status}</span>
+              </div>
+              <p>Phone: {invitation.audience_phone}</p>
+              <p>Relationship: {invitation.relationship}</p>
+              {invitation.message ? <p>{invitation.message}</p> : null}
+              {invitation.approval_status === 'Pending' ? (
+                <button className="button primary slim-button" type="button" onClick={() => onApproveAudienceInvitation?.(invitation.id)}>
+                  Approve attendance
+                </button>
+              ) : <p className="role-chip-inline">Ticket is available to the audience member.</p>}
+            </article>
+          )) : <article className="loading-state public-empty-state">No audience invitations are waiting for approval.</article>}
+        </div>
+      </article>
       <article className="card form-card full-span-card support-form-card">
         <div className="section-head">
           <p className="eyebrow">Admin inbox</p>

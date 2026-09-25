@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 
 export default function MusiciansPage({ musicians, currentUser, onContactProvider, onSubmitRating }) {
   const isConsumerView = currentUser?.role === 'CONSUMER'
+  const canSearchNearby = isConsumerView || currentUser?.role === 'ADMIN'
   const [searchTerm, setSearchTerm] = useState('')
   const [isNearbySearchOpen, setIsNearbySearchOpen] = useState(false)
   const [ratingProviderId, setRatingProviderId] = useState(null)
@@ -27,6 +28,22 @@ export default function MusiciansPage({ musicians, currentUser, onContactProvide
     const normalizedSearch = searchTerm.trim().toLowerCase()
     if (!normalizedSearch) {
       return musicians
+    }
+
+    const numericZipSearch = isConsumerView && /^\d{5}$/.test(normalizedSearch)
+      ? Number(normalizedSearch)
+      : null
+
+    if (numericZipSearch !== null) {
+      const nearbyZipCodes = [...new Set(
+        musicians
+          .map((musician) => Number.parseInt(musician.zip_code, 10))
+          .filter((zipCode) => Number.isInteger(zipCode) && zipCode > numericZipSearch),
+      )]
+        .sort((firstZip, secondZip) => firstZip - secondZip)
+        .slice(0, 5)
+
+      return musicians.filter((musician) => nearbyZipCodes.includes(Number.parseInt(musician.zip_code, 10)))
     }
 
     return musicians.filter((musician) => {
@@ -78,7 +95,7 @@ export default function MusiciansPage({ musicians, currentUser, onContactProvide
             <p className="eyebrow">Musicians</p>
             <h2>{isConsumerView ? 'Browse local service providers' : 'Browse local performers'}</h2>
           </div>
-          {isConsumerView ? (
+          {canSearchNearby ? (
             <button className="button primary slim-button" type="button" onClick={openNearbySearch}>
               Search nearby providers
             </button>
@@ -87,7 +104,7 @@ export default function MusiciansPage({ musicians, currentUser, onContactProvide
 
         {currentUser ? <p className="role-chip role-chip-inline">Visible to {currentUser.role}</p> : null}
 
-        {isConsumerView && isNearbySearchOpen ? (
+        {canSearchNearby && isNearbySearchOpen ? (
           <div className="provider-search-panel">
             <label htmlFor="provider-location-search">Search by ZIP code or city</label>
             <div className="provider-search-controls">
@@ -110,7 +127,11 @@ export default function MusiciansPage({ musicians, currentUser, onContactProvide
               </button>
             </div>
             <p className="role-chip-inline">
-              {searchTerm.trim() ? `${filteredMusicians.length} provider(s) found` : 'Showing all available service providers'}
+              {searchTerm.trim()
+                ? isConsumerView && /^\d{5}$/.test(searchTerm.trim())
+                  ? `${filteredMusicians.length} provider(s) in the next 5 ZIP codes`
+                  : `${filteredMusicians.length} provider(s) found`
+                : 'Showing all available service providers'}
             </p>
           </div>
         ) : null}

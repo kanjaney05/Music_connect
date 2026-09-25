@@ -204,7 +204,7 @@ class AudienceInvitationCreate(BaseModel):
     event_id: int
     provider_id: int
     audience_name: str = Field(min_length=2, max_length=120)
-    audience_email: str = Field(min_length=5, max_length=180)
+    audience_phone: str = Field(min_length=7, max_length=40)
     relationship: str = Field(min_length=2, max_length=160)
     message: str = Field(default="", max_length=1000)
 
@@ -216,11 +216,13 @@ class AudienceInvitationRead(BaseModel):
     event_id: int
     provider_id: int
     audience_name: str
-    audience_email: str
+    audience_phone: str
     relationship: str
     message: str
     host_contact: str
     provider_contact: str
+    approval_status: str
+    ticket_token: str
     created_at: datetime
 
 

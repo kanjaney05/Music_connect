@@ -11,7 +11,7 @@ import jwt
 from passlib.context import CryptContext
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import delete, func, inspect, select, text
 from sqlalchemy.orm import Session
@@ -102,6 +102,7 @@ def startup_event() -> None:
     ensure_availability_slot_columns()
     ensure_performance_request_columns()
     ensure_optional_performance_request_provider()
+    ensure_audience_invitation_columns()
     with Session(engine) as session:
         ensure_admin_user(session)
         backfill_service_profiles(session)
@@ -276,6 +277,21 @@ def ensure_performance_request_columns() -> None:
             connection.execute(text("ALTER TABLE performance_requests ADD COLUMN requester_email VARCHAR(180) NOT NULL DEFAULT ''"))
         if "preferred_instrument" not in existing_columns:
             connection.execute(text("ALTER TABLE performance_requests ADD COLUMN preferred_instrument VARCHAR(80) NOT NULL DEFAULT ''"))
+
+
+def ensure_audience_invitation_columns() -> None:
+    inspector = inspect(engine)
+    if not inspector.has_table("audience_invitations"):
+        return
+
+    existing_columns = {column["name"] for column in inspector.get_columns("audience_invitations")}
+    with engine.begin() as connection:
+        if "audience_phone" not in existing_columns:
+            connection.execute(text("ALTER TABLE audience_invitations ADD COLUMN audience_phone VARCHAR(40) NOT NULL DEFAULT ''"))
+        if "approval_status" not in existing_columns:
+            connection.execute(text("ALTER TABLE audience_invitations ADD COLUMN approval_status VARCHAR(20) NOT NULL DEFAULT 'Pending'"))
+        if "ticket_token" not in existing_columns:
+            connection.execute(text("ALTER TABLE audience_invitations ADD COLUMN ticket_token VARCHAR(80) NOT NULL DEFAULT ''"))
 
 
 def ensure_optional_performance_request_provider() -> None:
@@ -1302,6 +1318,61 @@ def create_audience_invitation(
     db.commit()
     db.refresh(invitation)
     return invitation
+
+
+@app.get("/api/admin/audience-invitations", response_model=list[AudienceInvitationRead])
+def list_audience_invitations_for_host(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("ADMIN")),
+) -> list[AudienceInvitation]:
+    return list(db.scalars(select(AudienceInvitation).order_by(AudienceInvitation.created_at.desc())))
+
+
+@app.post("/api/admin/audience-invitations/{invitation_id}/approve", response_model=AudienceInvitationRead)
+def approve_audience_invitation(
+    invitation_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("ADMIN")),
+) -> AudienceInvitation:
+    invitation = db.get(AudienceInvitation, invitation_id)
+    if invitation is None:
+        raise HTTPException(status_code=404, detail="Invitation not found")
+    invitation.approval_status = "Approved"
+    db.commit()
+    db.refresh(invitation)
+    return invitation
+
+
+@app.get("/api/public/audience-invitations/{invitation_id}", response_model=AudienceInvitationRead)
+def read_audience_invitation(invitation_id: int, db: Session = Depends(get_db)) -> AudienceInvitation:
+    invitation = db.get(AudienceInvitation, invitation_id)
+    if invitation is None:
+        raise HTTPException(status_code=404, detail="Invitation not found")
+    return invitation
+
+
+@app.get("/api/public/audience-tickets/{ticket_token}")
+def download_audience_ticket(ticket_token: str, db: Session = Depends(get_db)) -> Response:
+    invitation = db.scalar(select(AudienceInvitation).where(AudienceInvitation.ticket_token == ticket_token))
+    if invitation is None or invitation.approval_status != "Approved":
+        raise HTTPException(status_code=404, detail="Approved ticket not found")
+    event = db.get(CommunityEvent, invitation.event_id)
+    provider = db.get(ServiceProfile, invitation.provider_id)
+    lines = [
+        "Music Connect Audience Ticket",
+        f"Guest: {invitation.audience_name}",
+        f"Event: {event.title if event else 'Community event'}",
+        f"Date: {event.event_date if event else 'See event details'}",
+        f"Provider: {provider.full_name if provider else 'Service provider'}",
+        f"Ticket ID: {invitation.ticket_token[:12].upper()}",
+    ]
+    escape = lambda value: str(value).replace('\\', '\\\\').replace('(', '\\(').replace(')', '\\)')
+    content = 'BT\n/F1 18 Tf\n72 740 Td\n' + ' Tj\n0 -32 Td\n'.join(f'({escape(line)})' for line in lines) + ' Tj\nET'
+    pdf = ('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n'
+           '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>endobj\n'
+           '4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n'
+           f'5 0 obj<</Length {len(content.encode())}>>stream\n{content}\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF').encode()
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": "attachment; filename=music-connect-ticket.pdf"})
 
 
 @app.post("/api/events", response_model=CommunityEventRead, status_code=201)

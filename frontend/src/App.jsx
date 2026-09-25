@@ -173,6 +173,7 @@ function AppShell() {
   const [publicLoading, setPublicLoading] = useState(true)
   const [requestForm, setRequestForm] = useState(emptyRequestForm)
   const [supportIssues, setSupportIssues] = useState([])
+  const [audienceInvitations, setAudienceInvitations] = useState([])
   const [supportIssueForm, setSupportIssueForm] = useState(emptySupportIssueForm)
   const [message, setMessage] = useState('')
   const [authMessage, setAuthMessage] = useState('')
@@ -213,6 +214,7 @@ function AppShell() {
     setPublicEvents([])
     setRequestForm(emptyRequestForm)
     setSupportIssues([])
+    setAudienceInvitations([])
     setSupportIssueForm(emptySupportIssueForm)
     setMessage('')
     setAuthMessage(nextMessage)
@@ -599,6 +601,11 @@ function AppShell() {
           setSupportIssues(issuesData)
         } else {
           setSupportIssues([])
+        }
+
+        if (isAdminRole) {
+          const invitationsResponse = await fetch('/api/admin/audience-invitations', { headers: getAuthHeaders() })
+          setAudienceInvitations(invitationsResponse.ok ? await invitationsResponse.json() : [])
         }
 
         if (publicServiceProvidersResponse.ok) {
@@ -993,6 +1000,19 @@ function AppShell() {
       currentIssues.map((issue) => (String(issue.id) === String(updatedIssue.id) ? updatedIssue : issue)),
     )
     return updatedIssue
+  }
+
+  async function handleApproveAudienceInvitation(invitationId) {
+    const response = await fetch(`/api/admin/audience-invitations/${invitationId}/approve`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+    })
+    const payload = await response.json().catch(() => null)
+    if (!response.ok) {
+      throw new Error(formatAuthError(payload?.detail, 'Could not approve the invitation.'))
+    }
+    setAudienceInvitations((current) => current.map((invitation) => invitation.id === payload.id ? payload : invitation))
+    return payload
   }
 
   async function handleAuthSubmit(event) {
@@ -1530,6 +1550,8 @@ function AppShell() {
                       currentUser={currentUser}
                       supportIssues={supportIssues}
                       onReplyIssue={handleSupportIssueReply}
+                      audienceInvitations={audienceInvitations}
+                      onApproveAudienceInvitation={handleApproveAudienceInvitation}
                     />
                   </RouteGuard>
                 }
