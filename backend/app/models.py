@@ -3,7 +3,7 @@ from uuid import uuid4
 from typing import Optional
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
 
@@ -28,6 +28,31 @@ class ServiceProfile(Base):
     available_weekends: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     travel_buffer_minutes: Mapped[int] = mapped_column(Integer, default=120, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    is_band: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    band_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    band_members: Mapped[list["BandMember"]] = relationship(
+        back_populates="service_profile",
+        cascade="all, delete-orphan",
+        order_by="BandMember.id",
+    )
+
+
+class BandMember(Base):
+    __tablename__ = "band_members"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    service_profile_id: Mapped[int] = mapped_column(ForeignKey("service_profiles.id"), nullable=False, index=True)
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    instrument: Mapped[str] = mapped_column(String(80), nullable=False)
+    phone: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    email: Mapped[str] = mapped_column(String(180), nullable=False, default="")
+    bio: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    rate: Mapped[str] = mapped_column(String(80), nullable=False, default="Available upon request")
+    preferred_event_type: Mapped[str] = mapped_column(String(120), nullable=False, default="Any event")
+    preferred_contact_method: Mapped[str] = mapped_column(String(20), nullable=False, default="email")
+    available_weekends: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    travel_buffer_minutes: Mapped[int] = mapped_column(Integer, default=120, nullable=False)
+    service_profile: Mapped[ServiceProfile] = relationship(back_populates="band_members")
 
 
 class User(Base):

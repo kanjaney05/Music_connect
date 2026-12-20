@@ -398,6 +398,57 @@ textarea {
   border-radius: 28px;
 }
 
+.content-warning-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(18, 38, 42, 0.5);
+  backdrop-filter: blur(5px);
+}
+
+.content-warning-panel {
+  width: min(520px, 100%);
+  padding: 2rem;
+  border: 1px solid rgba(232, 127, 75, 0.45);
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: 0 24px 70px rgba(18, 38, 42, 0.25);
+}
+
+.content-warning-panel h2 {
+  margin: 0;
+}
+
+.content-warning-panel p:not(.eyebrow) {
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.band-member-editor {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.band-member-editor-card {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.band-member-editor-card h4 {
+  margin: 0;
+}
+
 .auth-modal-close {
   position: sticky;
   top: 0.85rem;

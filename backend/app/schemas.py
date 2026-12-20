@@ -1,7 +1,24 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .content_moderation import contains_inappropriate_language
+
+
+class ModeratedContentModel(BaseModel):
+    @field_validator('*', mode='before')
+    @classmethod
+    def reject_inappropriate_content(cls, value, info):
+        moderated_fields = {
+            'full_name', 'instrument', 'bio', 'rate', 'preferred_event_type',
+            'message', 'subject', 'admin_reply', 'event_type', 'other_event',
+            'preferred_instrument', 'notes', 'title', 'organizer', 'location',
+            'requested_instruments', 'description', 'relationship',
+        }
+        if info.field_name in moderated_fields and isinstance(value, str) and contains_inappropriate_language(value):
+            raise ValueError('Inappropriate language is not allowed on this website.')
+        return value
 
 
 class AuthUserBase(BaseModel):
@@ -39,7 +56,20 @@ class AuthTokenResponse(AuthUserRead):
     token_type: str = "bearer"
 
 
-class ServiceProfileBase(BaseModel):
+class BandMemberCreate(ModeratedContentModel):
+    full_name: str = Field(min_length=2, max_length=120)
+    instrument: str = Field(min_length=2, max_length=80)
+    phone: str = Field(min_length=7, max_length=40)
+    email: str = Field(min_length=5, max_length=180)
+    bio: str = Field(default="", max_length=1000)
+    rate: str = Field(default="Available upon request", max_length=80)
+    preferred_event_type: str = Field(default="Any event", max_length=120)
+    preferred_contact_method: str = Field(default="email", max_length=20)
+    available_weekends: bool = True
+    travel_buffer_minutes: int = Field(default=120, ge=0, le=720)
+
+
+class ServiceProfileBase(ModeratedContentModel):
     full_name: str = Field(min_length=2, max_length=120)
     instrument: str = Field(min_length=2, max_length=80)
     zip_code: str = Field(min_length=5, max_length=20)
@@ -53,13 +83,22 @@ class ServiceProfileBase(BaseModel):
     preferred_contact_method: str = Field(default="email", max_length=20)
     available_weekends: bool = True
     travel_buffer_minutes: int = Field(default=120, ge=0, le=720)
+    is_band: bool = False
+    band_name: str = Field(default="", max_length=160)
+    band_members: list[BandMemberCreate] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_band(self):
+        if self.is_band and (not self.band_name.strip() or not self.band_members):
+            raise ValueError("A band profile needs a band name and at least one band member.")
+        return self
 
 
 class ServiceProfileCreate(ServiceProfileBase):
     pass
 
 
-class ServiceProfileUpsert(BaseModel):
+class ServiceProfileUpsert(ModeratedContentModel):
     full_name: str = Field(min_length=2, max_length=120)
     instrument: str = Field(min_length=2, max_length=80)
     zip_code: str = Field(min_length=5, max_length=20)
@@ -72,6 +111,15 @@ class ServiceProfileUpsert(BaseModel):
     preferred_contact_method: str = Field(default="email", max_length=20)
     available_weekends: bool = True
     travel_buffer_minutes: int = Field(default=120, ge=0, le=720)
+    is_band: bool = False
+    band_name: str = Field(default="", max_length=160)
+    band_members: list[BandMemberCreate] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_band(self):
+        if self.is_band and (not self.band_name.strip() or not self.band_members):
+            raise ValueError("A band profile needs a band name and at least one band member.")
+        return self
 
 
 class ServiceProfileRead(ServiceProfileBase):
@@ -97,7 +145,13 @@ class ServiceProfileRead(ServiceProfileBase):
     rating_count: int = 0
 
 
-class ServiceProviderRatingCreate(BaseModel):
+class BandMemberRead(BandMemberCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+
+
+class ServiceProviderRatingCreate(ModeratedContentModel):
     rating: int = Field(ge=1, le=5)
     message: str = Field(min_length=1, max_length=1000)
 
@@ -112,7 +166,7 @@ class ServiceProviderRatingRead(BaseModel):
     created_at: datetime
 
 
-class SupportIssueBase(BaseModel):
+class SupportIssueBase(ModeratedContentModel):
     subject: str = Field(min_length=3, max_length=160)
     message: str = Field(min_length=10, max_length=4000)
 
@@ -121,7 +175,7 @@ class SupportIssueCreate(SupportIssueBase):
     pass
 
 
-class SupportIssueReplyUpdate(BaseModel):
+class SupportIssueReplyUpdate(ModeratedContentModel):
     status: str = Field(default="In progress", max_length=40)
     admin_reply: str = Field(default="", max_length=4000)
 
@@ -179,7 +233,7 @@ class AvailabilityCalendarRead(BaseModel):
     days: list[AvailabilityDayRead]
 
 
-class CommunityEventBase(BaseModel):
+class CommunityEventBase(ModeratedContentModel):
     title: str = Field(min_length=2, max_length=160)
     organizer: str = Field(min_length=2, max_length=120)
     location: str = Field(min_length=2, max_length=160)
@@ -200,7 +254,7 @@ class CommunityEventRead(CommunityEventBase):
     id: int
 
 
-class AudienceInvitationCreate(BaseModel):
+class AudienceInvitationCreate(ModeratedContentModel):
     event_id: int
     provider_id: int
     audience_name: str = Field(min_length=2, max_length=120)
@@ -226,7 +280,7 @@ class AudienceInvitationRead(BaseModel):
     created_at: datetime
 
 
-class PerformanceRequestBase(BaseModel):
+class PerformanceRequestBase(ModeratedContentModel):
     event_type: str = Field(min_length=2, max_length=120)
     other_event: str = Field(default="", max_length=120)
     musician_id: Optional[int] = None

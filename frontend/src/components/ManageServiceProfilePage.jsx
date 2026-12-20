@@ -25,6 +25,7 @@ export default function ManageServiceProfilePage({
   onCreateAvailabilitySlot,
   onUpdateAvailabilitySlot,
   onDeleteAvailabilitySlot,
+  onDownloadPerformanceCalendar,
   formatProviderLocation,
 }) {
   const [slotForm, setSlotForm] = useState({
@@ -81,6 +82,41 @@ export default function ManageServiceProfilePage({
         ? performanceRequest.other_event
         : performanceRequest.event_type
     return `${eventLabel} · ${performanceRequest.event_datetime}`
+  }
+
+  function updateBandMember(index, nextMember) {
+    const nextMembers = (profileForm.band_members || []).map((member, memberIndex) =>
+      memberIndex === index ? nextMember : member,
+    )
+    setProfileForm({ ...profileForm, band_members: nextMembers })
+  }
+
+  function addBandMember() {
+    setProfileForm({
+      ...profileForm,
+      band_members: [
+        ...(profileForm.band_members || []),
+        {
+          full_name: '',
+          instrument: 'Piano',
+          phone: '',
+          email: '',
+          bio: '',
+          rate: 'Available upon request',
+          preferred_event_type: 'Any event',
+          preferred_contact_method: 'email',
+          available_weekends: true,
+          travel_buffer_minutes: 120,
+        },
+      ],
+    })
+  }
+
+  function removeBandMember(index) {
+    setProfileForm({
+      ...profileForm,
+      band_members: (profileForm.band_members || []).filter((_, memberIndex) => memberIndex !== index),
+    })
   }
 
   function formatDayLabel(day) {
@@ -279,6 +315,84 @@ export default function ManageServiceProfilePage({
                 required
               />
             </label>
+          ) : null}
+
+          <label className="checkbox-row profile-checkbox-row">
+            <input
+              type="checkbox"
+              checked={Boolean(profileForm.is_band)}
+              onChange={(event) => setProfileForm({ ...profileForm, is_band: event.target.checked })}
+            />
+            Register this profile as a band
+          </label>
+
+          {profileForm.is_band ? (
+            <div className="band-member-editor">
+              <label>
+                Band name
+                <input
+                  value={profileForm.band_name || ''}
+                  onChange={(event) => setProfileForm({ ...profileForm, band_name: event.target.value })}
+                  placeholder="The band name"
+                  required
+                />
+              </label>
+              <div className="section-head compact">
+                <h3>Band members</h3>
+                <p className="role-chip-inline">The leader owns this collective profile. Add each performer and their individual details.</p>
+              </div>
+              {(profileForm.band_members || []).map((member, index) => (
+                <article className="band-member-editor-card" key={`${index}-${member.full_name}`}>
+                  <div className="event-topline">
+                    <h4>Member {index + 1}</h4>
+                    <button className="chip danger" type="button" onClick={() => removeBandMember(index)}>
+                      Remove
+                    </button>
+                  </div>
+                  <div className="field-grid">
+                    <label>
+                      Full name
+                      <input value={member.full_name} onChange={(event) => updateBandMember(index, { ...member, full_name: event.target.value })} required />
+                    </label>
+                    <label>
+                      Instrument
+                      <select value={member.instrument} onChange={(event) => updateBandMember(index, { ...member, instrument: event.target.value })} required>
+                        {instrumentOptions.map((instrument) => <option key={instrument} value={instrument}>{instrument}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  <div className="field-grid">
+                    <label>
+                      Phone
+                      <input value={member.phone} onChange={(event) => updateBandMember(index, { ...member, phone: event.target.value })} required />
+                    </label>
+                    <label>
+                      Email
+                      <input type="email" value={member.email} onChange={(event) => updateBandMember(index, { ...member, email: event.target.value })} required />
+                    </label>
+                  </div>
+                  <label>
+                    Bio and other information
+                    <textarea value={member.bio} onChange={(event) => updateBandMember(index, { ...member, bio: event.target.value })} placeholder="Describe this member's role or experience." />
+                  </label>
+                  <div className="field-grid">
+                    <label>
+                      Rate
+                      <input value={member.rate} onChange={(event) => updateBandMember(index, { ...member, rate: event.target.value })} />
+                    </label>
+                    <label>
+                      Preferred event type
+                      <select value={member.preferred_event_type} onChange={(event) => updateBandMember(index, { ...member, preferred_event_type: event.target.value })}>
+                        {preferredEventTypes.map((eventType) => <option key={eventType} value={eventType}>{eventType}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                </article>
+              ))}
+              <button className="button secondary" type="button" onClick={addBandMember}>
+                Add band member
+              </button>
+            </div>
           ) : null}
 
           <div className="field-grid">
@@ -513,6 +627,16 @@ export default function ManageServiceProfilePage({
                                 </p>
                                 <div className="availability-slot-actions">
                                   {slot.is_reserved ? <span className="status-pill">Reserved</span> : null}
+                                  {slot.is_reserved ? (
+                                    <button
+                                      className="chip"
+                                      type="button"
+                                      onClick={() => onDownloadPerformanceCalendar?.(slot.id)}
+                                      disabled={isSavingAvailability}
+                                    >
+                                      Add to Google Calendar
+                                    </button>
+                                  ) : null}
                                   <button
                                     className="chip"
                                     type="button"

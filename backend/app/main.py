@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from .database import Base, engine, get_db
 from .models import AudienceInvitation, AvailabilitySlot, CommunityEvent, PerformanceRequest, ServiceProfile, ServiceProviderRating, SupportIssue, User
+from .models import AudienceInvitation, AvailabilitySlot, BandMember, CommunityEvent, PerformanceRequest, ServiceProfile, ServiceProviderRating, SupportIssue, User
 from .schemas import (
     AvailabilityCalendarRead,
     AvailabilityDayRead,
@@ -249,6 +250,15 @@ def ensure_service_profile_columns() -> None:
             connection.execute(text("ALTER TABLE service_profiles ADD COLUMN preferred_contact_method VARCHAR(20) NOT NULL DEFAULT 'email'"))
         if "travel_buffer_minutes" not in existing_columns:
             connection.execute(text("ALTER TABLE service_profiles ADD COLUMN travel_buffer_minutes INTEGER NOT NULL DEFAULT 120"))
+        if "is_band" not in existing_columns:
+            connection.execute(text("ALTER TABLE service_profiles ADD COLUMN is_band BOOLEAN NOT NULL DEFAULT 0"))
+        if "band_name" not in existing_columns:
+            connection.execute(text("ALTER TABLE service_profiles ADD COLUMN band_name VARCHAR(160) NOT NULL DEFAULT ''"))
+
+
+def ensure_band_members_table() -> None:
+    Base.metadata.create_all(bind=engine, tables=[BandMember.__table__])
+    ensure_band_members_table()
 
 
 def ensure_availability_slot_columns() -> None:
@@ -512,6 +522,58 @@ def build_availability_calendar(
     )
 
 
+def escape_ical_text(value: str) -> str:
+    return (
+        str(value or '')
+        .replace('\\', '\\\\')
+        .replace(';', '\\;')
+        .replace(',', '\\,')
+        .replace('\r\n', '\\n')
+        .replace('\n', '\\n')
+        .replace('\r', '\\n')
+    )
+
+
+def format_ical_datetime(value: datetime) -> str:
+    return value.strftime('%Y%m%dT%H%M%S')
+
+
+def build_performance_ical(slot: AvailabilitySlot, performance_request: PerformanceRequest, provider: ServiceProfile) -> str:
+    event_label = performance_request.event_type
+    if performance_request.event_type == 'Other event' and performance_request.other_event:
+        event_label = performance_request.other_event
+
+    description_parts = [
+        f'Event type: {event_label}',
+        f'Preferred instrument: {performance_request.preferred_instrument or provider.instrument}',
+        f'Consumer email: {performance_request.requester_email}',
+        f'Provider: {provider.full_name}',
+    ]
+    if performance_request.notes:
+        description_parts.append(f'Request notes: {performance_request.notes}')
+
+    uid = f'music-connect-performance-{slot.id}@music-connect.local'
+    description = escape_ical_text('\n'.join(description_parts))
+    lines = [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//Music Connect//Performance Schedule//EN',
+        'CALSCALE:GREGORIAN',
+        'METHOD:PUBLISH',
+        'BEGIN:VEVENT',
+        f'UID:{uid}',
+        f'DTSTAMP:{format_ical_datetime(datetime.utcnow())}Z',
+        f'DTSTART:{format_ical_datetime(slot.starts_at)}',
+        f'DTEND:{format_ical_datetime(slot.ends_at)}',
+        f'SUMMARY:{escape_ical_text(f"Music Connect performance - {event_label}")}',
+        f'DESCRIPTION:{description}',
+        f'ORGANIZER;CN={escape_ical_text(provider.full_name)}:mailto:{provider.email}',
+        'END:VEVENT',
+        'END:VCALENDAR',
+    ]
+    return '\r\n'.join(lines) + '\r\n'
+
+
 def create_access_token(user: User) -> str:
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=JWT_EXPIRATION_MINUTES)
     payload = {
@@ -591,6 +653,11 @@ def apply_service_profile_payload(profile: ServiceProfile, data: dict[str, objec
     profile.preferred_contact_method = data.get("preferred_contact_method", "email")
     profile.available_weekends = data.get("available_weekends", True)
     profile.travel_buffer_minutes = data.get("travel_buffer_minutes", 120)
+    profile.is_band = data.get("is_band", False)
+    profile.band_name = data.get("band_name", "") if profile.is_band else ""
+    profile.band_members.clear()
+    for member_data in data.get("band_members", []) if profile.is_band else []:
+        profile.band_members.append(BandMember(**member_data))
     return profile
 
 
@@ -964,6 +1031,35 @@ def read_own_availability_calendar_by_profile_id(
     profile = require_owned_service_profile(db, user.email, profile_id)
 
     return build_availability_calendar(db, profile.id, profile.travel_buffer_minutes, days=days)
+
+
+@app.get("/api/service-profiles/me/{profile_id}/availability/{slot_id}.ics")
+def download_reserved_performance_ical(
+    profile_id: int,
+    slot_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("SERV-PROVIDER", "ADMIN")),
+) -> Response:
+    profile = require_owned_service_profile(db, user.email, profile_id)
+    slot = db.get(AvailabilitySlot, slot_id)
+    if slot is None or slot.service_profile_id != profile.id:
+        raise HTTPException(status_code=404, detail="Availability slot not found")
+    if not slot.is_reserved or not slot.reserved_by_request_id:
+        raise HTTPException(status_code=400, detail="Only reserved performance slots have calendar events")
+
+    performance_request = db.get(PerformanceRequest, slot.reserved_by_request_id)
+    if performance_request is None:
+        raise HTTPException(status_code=404, detail="Scheduled performance request not found")
+
+    event_label = performance_request.event_type
+    if performance_request.event_type == "Other event" and performance_request.other_event:
+        event_label = performance_request.other_event
+    filename = f"music-connect-{event_label.lower().replace(' ', '-')}-{slot.id}.ics"
+    return Response(
+        content=build_performance_ical(slot, performance_request, profile),
+        media_type="text/calendar",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.post("/api/service-profile/me/availability", response_model=AvailabilitySlotRead, status_code=201)

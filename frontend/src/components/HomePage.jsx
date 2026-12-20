@@ -9,6 +9,7 @@ export default function HomePage({
   publicServiceProviders = [],
   publicEvents = [],
   onContactProvider,
+  onContentWarning,
   performanceRequests = [],
   serviceProfiles = [],
   isLanding = false,
@@ -111,6 +112,11 @@ export default function HomePage({
   async function handleAudienceSubmit(event) {
     event.preventDefault()
     setAudienceMessage('')
+    if (Object.values(audienceForm).some((value) => typeof value === 'string' && /\b(f[au]ck|shit|bitch|asshole|bastard|slut|whore|dick|cunt|nigger|faggot)\w*/i.test(value))) {
+      onContentWarning?.()
+      setAudienceMessage('Please remove inappropriate language before submitting your invitation.')
+      return
+    }
     setIsSubmittingAudienceForm(true)
     try {
       const response = await fetch('/api/public/audience-invitations', {
@@ -124,6 +130,9 @@ export default function HomePage({
       })
       const payload = await response.json().catch(() => null)
       if (!response.ok) {
+        if (String(payload?.detail || '').toLowerCase().includes('inappropriate language')) {
+          onContentWarning?.()
+        }
         setAudienceMessage(payload?.detail || 'Could not submit your invitation request.')
         return
       }

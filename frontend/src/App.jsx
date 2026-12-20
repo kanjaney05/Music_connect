@@ -11,6 +11,7 @@ import {
   RequestPerformancePage,
 } from './components'
 import { instrumentOptions } from './components/instruments'
+import { containsInappropriateContent } from './contentModeration'
 
 const ADMIN_EMAIL = 'kanjaney05@gmail.com'
 const AUTH_STORAGE_KEY = 'music-connect-auth-user'
@@ -45,6 +46,9 @@ const emptyServiceProfileForm = {
   preferred_contact_method: 'email',
   available_weekends: true,
   travel_buffer_minutes: 120,
+  is_band: false,
+  band_name: '',
+  band_members: [],
 }
 
 const providerEventTypes = ['Any event', 'Community celebration', 'Birthday', 'Wedding', 'Fundraiser', 'School concert']
@@ -78,6 +82,9 @@ function buildServiceProfileForm(profile) {
     preferred_contact_method: profile.preferred_contact_method || emptyServiceProfileForm.preferred_contact_method,
     available_weekends: profile.available_weekends,
     travel_buffer_minutes: profile.travel_buffer_minutes ?? 120,
+    is_band: Boolean(profile.is_band),
+    band_name: profile.band_name || '',
+    band_members: (profile.band_members || []).map((member) => ({ ...member })),
   }
 }
 
@@ -188,6 +195,7 @@ function AppShell() {
   const [isLoadingAvailability, setIsLoadingAvailability] = useState(false)
   const [isAuthenticating, setIsAuthenticating] = useState(true)
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false)
+  const [isContentWarningOpen, setIsContentWarningOpen] = useState(false)
   const [pendingContactProvider, setPendingContactProvider] = useState(null)
   const serviceProfileDraftDirtyRef = useRef(false)
   const navigate = useNavigate()
@@ -195,6 +203,15 @@ function AppShell() {
 
   function getAuthHeaders() {
     return accessToken ? { Authorization: `Bearer ${accessToken}` } : {}
+  }
+
+  function showContentWarning() {
+    setIsContentWarningOpen(true)
+  }
+
+  function isContentModerationError(payload) {
+    const detail = Array.isArray(payload?.detail) ? payload.detail.map((item) => item?.msg || '').join(' ') : payload?.detail || ''
+    return typeof detail === 'string' && detail.toLowerCase().includes('inappropriate language')
   }
 
   function clearSession(nextMessage = '') {
@@ -907,6 +924,11 @@ function AppShell() {
   }
 
   async function handleSubmitProviderRating(providerId, rating, ratingMessage) {
+    if (containsInappropriateContent({ ratingMessage })) {
+      showContentWarning()
+      return { ok: false, message: 'Please remove inappropriate language before posting.' }
+    }
+
     try {
       const response = await fetch(`/api/service-providers/${providerId}/ratings`, {
         method: 'POST',
@@ -919,6 +941,9 @@ function AppShell() {
       const payload = await response.json().catch(() => null)
 
       if (!response.ok) {
+        if (isContentModerationError(payload)) {
+          showContentWarning()
+        }
         return { ok: false, message: formatAuthError(payload?.detail, 'Could not save your rating.') }
       }
 
@@ -937,6 +962,12 @@ function AppShell() {
   async function handleSupportIssueSubmit(event) {
     event.preventDefault()
     setSupportMessage('')
+
+    if (containsInappropriateContent(supportIssueForm)) {
+      showContentWarning()
+      setSupportMessage('Please remove inappropriate language before sending the issue.')
+      return
+    }
 
     if (!currentUser || currentUser.role === 'ADMIN') {
       setSupportMessage('Only consumers and service providers can send support issues from this page.')
@@ -964,6 +995,9 @@ function AppShell() {
 
       const payload = await response.json().catch(() => null)
       if (!response.ok) {
+        if (isContentModerationError(payload)) {
+          showContentWarning()
+        }
         setSupportMessage(formatAuthError(payload?.detail, 'Could not send your issue.'))
         return
       }
@@ -1140,6 +1174,12 @@ function AppShell() {
       return
     }
 
+    if (containsInappropriateContent(payload)) {
+      showContentWarning()
+      setMessage('Please remove inappropriate language before submitting the request.')
+      return
+    }
+
     const response = await fetch('/api/performance-requests', {
       method: 'POST',
       headers: {
@@ -1151,6 +1191,9 @@ function AppShell() {
 
     if (!response.ok) {
       const payload = await response.json().catch(() => null)
+      if (isContentModerationError(payload)) {
+        showContentWarning()
+      }
       setMessage(formatAuthError(payload?.detail, 'Could not save the performance request.'))
       return
     }
@@ -1195,6 +1238,11 @@ function AppShell() {
         setProfileMessage('Please enter the instrument name.')
         return
       }
+      if (containsInappropriateContent(profilePayload)) {
+        showContentWarning()
+        setProfileMessage('Please remove inappropriate language before saving your profile.')
+        return
+      }
       const response = await fetch(isUpdatingProfile ? `/api/service-profiles/me/${selectedServiceProfileId}` : '/api/service-profiles/me', {
         method: isUpdatingProfile ? 'PUT' : 'POST',
         headers: {
@@ -1207,6 +1255,9 @@ function AppShell() {
       const payload = await response.json().catch(() => null)
 
       if (!response.ok) {
+        if (isContentModerationError(payload)) {
+          showContentWarning()
+        }
         setProfileMessage(formatAuthError(payload?.detail, 'Could not save your profile.'))
         return
       }
@@ -1257,9 +1308,33 @@ function AppShell() {
         return false
       }
 
-      await refreshServiceProfileCalendar(selectedServiceProfileId, serviceProfiles)
+      setProviderAvailabilityCalendar((currentCalendar) => {
+        const createdDay = createPayload.starts_at.slice(0, 10)
+        const updatedDays = (currentCalendar.days || []).map((day) => {
+          if (day.date !== createdDay) {
+            return day
+          }
+
+          return {
+            ...day,
+            slots: [...(day.slots || []), createPayload].sort(
+              (firstSlot, secondSlot) => new Date(firstSlot.starts_at) - new Date(secondSlot.starts_at),
+            ),
+          }
+        })
+
+        if (updatedDays.some((day) => day.date === createdDay)) {
+          return { ...currentCalendar, days: updatedDays }
+        }
+
+        return {
+          ...currentCalendar,
+          days: [...updatedDays, { date: createdDay, slots: [createPayload] }]
+            .sort((firstDay, secondDay) => firstDay.date.localeCompare(secondDay.date)),
+        }
+      })
       setAvailabilityMessage('Availability slot added.')
-      return true
+      return createPayload
     } catch {
       setAvailabilityMessage('Unable to contact the server. Check that the backend is running and try again.')
       return false
@@ -1297,6 +1372,33 @@ function AppShell() {
     } finally {
       setIsSavingAvailability(false)
     }
+  }
+
+  async function handleDownloadPerformanceCalendar(slotId) {
+    if (!selectedServiceProfileId) {
+      setAvailabilityMessage('Select a profile before downloading a calendar event.')
+      return
+    }
+
+    const response = await fetch(`/api/service-profiles/me/${selectedServiceProfileId}/availability/${slotId}.ics`, {
+      headers: getAuthHeaders(),
+    })
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null)
+      setAvailabilityMessage(formatAuthError(payload?.detail, 'Could not download the calendar event.'))
+      return
+    }
+
+    const calendarBlob = await response.blob()
+    const downloadUrl = URL.createObjectURL(calendarBlob)
+    const link = document.createElement('a')
+    link.href = downloadUrl
+    link.download = 'music-connect-performance.ics'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(downloadUrl)
+    setAvailabilityMessage('Calendar event downloaded. Import the ICS file into Google Calendar.')
   }
 
   async function handleUpdateAvailabilitySlot(slotId, { startsAt, endsAt }) {
@@ -1354,6 +1456,19 @@ function AppShell() {
       <div className="ambient ambient-one" />
       <div className="ambient ambient-two" />
 
+      {isContentWarningOpen ? (
+        <div className="content-warning-backdrop" role="alertdialog" aria-modal="true" aria-labelledby="content-warning-title">
+          <div className="content-warning-panel">
+            <p className="eyebrow">Community standard</p>
+            <h2 id="content-warning-title">Please keep Music Connect respectful</h2>
+            <p>Inappropriate or vulgar language is not allowed on this website. Please revise your message before submitting it.</p>
+            <button className="button primary" type="button" onClick={() => setIsContentWarningOpen(false)}>
+              I understand
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {isAuthenticating ? (
         <main className="page auth-page">
           <section className="card loading-state auth-loading">Checking access…</section>
@@ -1395,6 +1510,7 @@ function AppShell() {
               publicServiceProviders={publicServiceProviders}
               publicEvents={publicEvents}
               onContactProvider={handleContactProvider}
+              onContentWarning={showContentWarning}
               isLanding
             />
           </main>
@@ -1473,6 +1589,7 @@ function AppShell() {
                     onRequest={() => goTo('/request-performance')}
                     currentUser={currentUser}
                     canRequest={showConsumerRequest}
+                    onContentWarning={showContentWarning}
                     onContactProvider={handleContactProvider}
                     publicServiceProviders={publicServiceProviders}
                     performanceRequests={performanceRequests}
@@ -1521,6 +1638,7 @@ function AppShell() {
                       onCreateAvailabilitySlot={handleCreateAvailabilitySlot}
                       onUpdateAvailabilitySlot={handleUpdateAvailabilitySlot}
                       onDeleteAvailabilitySlot={handleDeleteAvailabilitySlot}
+                      onDownloadPerformanceCalendar={handleDownloadPerformanceCalendar}
                       formatProviderLocation={formatProviderLocation}
                     />
                   </RouteGuard>
