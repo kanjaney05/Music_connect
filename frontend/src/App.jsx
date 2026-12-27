@@ -531,6 +531,14 @@ function AppShell() {
 
     restoreSession()
 
+    return () => {
+      ignore = true
+    }
+  }, [])
+
+  useEffect(() => {
+    let ignore = false
+
     async function loadData() {
       if (!currentUser) {
         return
@@ -646,8 +654,7 @@ function AppShell() {
           return
         }
 
-        const profileOffset = 4
-        const [musiciansResponse, requestResponse] = responses.slice(profileOffset)
+        const requestResponse = responses[4]
 
         if (requestResponse.status === 401) {
           setPerformanceRequests([])
@@ -657,13 +664,6 @@ function AppShell() {
         } else {
           const requestData = await requestResponse.json()
           setPerformanceRequests(requestData)
-        }
-
-        if (musiciansResponse.ok) {
-          const musiciansData = await musiciansResponse.json()
-          setMusicians(musiciansData)
-        } else {
-          setMusicians([])
         }
       } catch {
         if (!ignore) {
