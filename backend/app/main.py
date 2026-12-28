@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import delete, func, inspect, select, text
+from sqlalchemy import delete, func, inspect, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from .database import Base, engine, get_db
@@ -37,6 +37,7 @@ from .schemas import (
     CommunityEventRead,
     DashboardResponse,
     PerformanceRequestCreate,
+    PerformanceRequestAccept,
     PerformanceRequestRead,
     ServiceProfileCreate,
     ServiceProfileRead,
@@ -287,6 +288,8 @@ def ensure_performance_request_columns() -> None:
             connection.execute(text("ALTER TABLE performance_requests ADD COLUMN requester_email VARCHAR(180) NOT NULL DEFAULT ''"))
         if "preferred_instrument" not in existing_columns:
             connection.execute(text("ALTER TABLE performance_requests ADD COLUMN preferred_instrument VARCHAR(80) NOT NULL DEFAULT ''"))
+        if "accepted_at" not in existing_columns:
+            connection.execute(text("ALTER TABLE performance_requests ADD COLUMN accepted_at DATETIME"))
 
 
 def ensure_audience_invitation_columns() -> None:
@@ -327,6 +330,7 @@ def ensure_optional_performance_request_provider() -> None:
                 "preferred_instrument VARCHAR(80) NOT NULL DEFAULT '', "
                 "event_datetime VARCHAR(40) NOT NULL, "
                 "notes TEXT NOT NULL DEFAULT '', "
+                "accepted_at DATETIME, "
                 "created_at DATETIME NOT NULL, "
                 "FOREIGN KEY(musician_id) REFERENCES service_profiles (id)"
                 ")"
@@ -335,8 +339,8 @@ def ensure_optional_performance_request_provider() -> None:
         connection.execute(
             text(
                 "INSERT INTO performance_requests "
-                "(id, event_type, other_event, requester_email, musician_id, preferred_instrument, event_datetime, notes, created_at) "
-                "SELECT id, event_type, other_event, requester_email, musician_id, preferred_instrument, event_datetime, notes, created_at "
+                "(id, event_type, other_event, requester_email, musician_id, preferred_instrument, event_datetime, notes, accepted_at, created_at) "
+                "SELECT id, event_type, other_event, requester_email, musician_id, preferred_instrument, event_datetime, notes, accepted_at, created_at "
                 "FROM performance_requests_old"
             )
         )
@@ -709,6 +713,13 @@ def require_roles(*allowed_roles: str):
     return dependency
 
 
+def require_service_provider(user: User = Depends(get_current_user)) -> User:
+    if user.role != "SERV-PROVIDER":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only service providers can manage service profiles")
+
+    return user
+
+
 @app.get("/api/health", response_model=ApiMessage)
 def health() -> ApiMessage:
     return ApiMessage(message="Music Connect API is running")
@@ -931,7 +942,7 @@ def create_service(
 @app.get("/api/service-profile/me", response_model=ServiceProfileRead)
 def read_own_service_profile(
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_service_provider),
 ) -> ServiceProfile:
     profile = get_service_profile_by_email(db, user.email)
     if profile is None:
@@ -944,7 +955,7 @@ def read_own_service_profile(
 def upsert_own_service_profile(
     payload: ServiceProfileUpsert,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_service_provider),
 ) -> ServiceProfile:
     profile = get_service_profile_by_email(db, user.email)
 
@@ -962,7 +973,7 @@ def upsert_own_service_profile(
 @app.get("/api/service-profiles/me", response_model=list[ServiceProfileRead])
 def list_own_service_profiles(
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_service_provider),
 ) -> list[ServiceProfile]:
     return get_owned_service_profiles(db, user.email)
 
@@ -971,7 +982,7 @@ def list_own_service_profiles(
 def create_own_service_profile(
     payload: ServiceProfileUpsert,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_service_provider),
 ) -> ServiceProfile:
     profile = ServiceProfile()
     db.add(profile)
@@ -986,7 +997,7 @@ def update_own_service_profile_by_id(
     profile_id: int,
     payload: ServiceProfileUpsert,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_service_provider),
 ) -> ServiceProfile:
     profile = require_owned_service_profile(db, user.email, profile_id)
     apply_service_profile_payload(profile, payload.model_dump(), user.email)
@@ -999,7 +1010,7 @@ def update_own_service_profile_by_id(
 def delete_own_service_profile(
     profile_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_service_provider),
 ) -> ApiMessage:
     profile = require_owned_service_profile(db, user.email, profile_id)
     remove_service_profile_dependencies(db, profile.id)
@@ -1012,7 +1023,7 @@ def delete_own_service_profile(
 def read_own_availability_calendar(
     days: int = AVAILABILITY_WINDOW_DAYS,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("SERV-PROVIDER", "ADMIN")),
+    user: User = Depends(require_service_provider),
 ) -> AvailabilityCalendarRead:
     profile = get_service_profile_by_email(db, user.email)
     if profile is None:
@@ -1026,7 +1037,7 @@ def read_own_availability_calendar_by_profile_id(
     profile_id: int,
     days: int = AVAILABILITY_WINDOW_DAYS,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("SERV-PROVIDER", "ADMIN")),
+    user: User = Depends(require_service_provider),
 ) -> AvailabilityCalendarRead:
     profile = require_owned_service_profile(db, user.email, profile_id)
 
@@ -1038,7 +1049,7 @@ def download_reserved_performance_ical(
     profile_id: int,
     slot_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("SERV-PROVIDER", "ADMIN")),
+    user: User = Depends(require_service_provider),
 ) -> Response:
     profile = require_owned_service_profile(db, user.email, profile_id)
     slot = db.get(AvailabilitySlot, slot_id)
@@ -1066,7 +1077,7 @@ def download_reserved_performance_ical(
 def create_own_availability_slot(
     payload: AvailabilitySlotCreate,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("SERV-PROVIDER", "ADMIN")),
+    user: User = Depends(require_service_provider),
 ) -> AvailabilitySlot:
     profile = get_service_profile_by_email(db, user.email)
     if profile is None:
@@ -1106,7 +1117,7 @@ def create_own_availability_slot_by_profile_id(
     profile_id: int,
     payload: AvailabilitySlotCreate,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("SERV-PROVIDER", "ADMIN")),
+    user: User = Depends(require_service_provider),
 ) -> AvailabilitySlot:
     profile = require_owned_service_profile(db, user.email, profile_id)
 
@@ -1144,7 +1155,7 @@ def update_own_availability_slot(
     slot_id: int,
     payload: AvailabilitySlotUpdate,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("SERV-PROVIDER", "ADMIN")),
+    user: User = Depends(require_service_provider),
 ) -> AvailabilitySlot:
     profile = get_service_profile_by_email(db, user.email)
     if profile is None:
@@ -1195,7 +1206,7 @@ def update_own_availability_slot_by_profile_id(
     slot_id: int,
     payload: AvailabilitySlotUpdate,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("SERV-PROVIDER", "ADMIN")),
+    user: User = Depends(require_service_provider),
 ) -> AvailabilitySlot:
     profile = require_owned_service_profile(db, user.email, profile_id)
 
@@ -1242,7 +1253,7 @@ def update_own_availability_slot_by_profile_id(
 def delete_own_availability_slot(
     slot_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("SERV-PROVIDER", "ADMIN")),
+    user: User = Depends(require_service_provider),
 ) -> ApiMessage:
     profile = get_service_profile_by_email(db, user.email)
     if profile is None:
@@ -1265,7 +1276,7 @@ def delete_own_availability_slot_by_profile_id(
     profile_id: int,
     slot_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("SERV-PROVIDER", "ADMIN")),
+    user: User = Depends(require_service_provider),
 ) -> ApiMessage:
     profile = require_owned_service_profile(db, user.email, profile_id)
 
@@ -1489,11 +1500,28 @@ def list_performance_requests(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list[PerformanceRequest]:
-    statement = select(PerformanceRequest).order_by(PerformanceRequest.created_at.desc())
     if user.role == "CONSUMER":
-        statement = statement.where(PerformanceRequest.requester_email == normalize_email(user.email))
+        statement = select(PerformanceRequest).where(
+            PerformanceRequest.requester_email == normalize_email(user.email)
+        )
     elif user.role == "SERV-PROVIDER":
-        statement = statement.where(PerformanceRequest.requester_email != "")
+        owned_profile_ids = select(ServiceProfile.id).where(
+            ServiceProfile.owner_email == normalize_email(user.email)
+        )
+        statement = (
+            select(PerformanceRequest)
+            .where(PerformanceRequest.requester_email != "")
+            .where(
+                or_(
+                    PerformanceRequest.musician_id.in_(owned_profile_ids),
+                    PerformanceRequest.musician_id.is_(None),
+                )
+            )
+        )
+    else:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have access to performance requests")
+
+    statement = statement.order_by(PerformanceRequest.created_at.desc())
 
     requests = list(db.scalars(statement))
     return [serialize_performance_request(db, performance_request) for performance_request in requests]
@@ -1506,36 +1534,41 @@ def serialize_performance_request(db: Session, performance_request: PerformanceR
     provider_willing = False
     matched_provider = None
 
-    for provider in providers:
-        if provider is None:
-            continue
-        event_matches = provider.preferred_event_type in {"", "Any event", performance_request.event_type}
-        instrument_matches = not performance_request.preferred_instrument or performance_request.preferred_instrument.lower() in provider.instrument.lower()
-        if not event_matches or not instrument_matches:
-            continue
-
+    if performance_request.accepted_at and selected_provider:
+        provider_available = True
         provider_willing = True
-        slot_count = db.scalar(
-            select(func.count()).select_from(AvailabilitySlot).where(AvailabilitySlot.service_profile_id == provider.id)
-        ) or 0
-        if slot_count == 0:
-            provider_available = True
-        else:
-            try:
-                requested_start = normalize_slot_datetime(datetime.fromisoformat(performance_request.event_datetime))
-                provider_available = (db.scalar(
-                    select(func.count())
-                    .select_from(AvailabilitySlot)
-                    .where(AvailabilitySlot.service_profile_id == provider.id)
-                    .where(AvailabilitySlot.starts_at == requested_start)
-                    .where(AvailabilitySlot.is_reserved.is_(False))
-                ) or 0) > 0
-            except ValueError:
-                provider_available = False
+        matched_provider = selected_provider
+    else:
+        for provider in providers:
+            if provider is None:
+                continue
+            event_matches = provider.preferred_event_type in {"", "Any event", performance_request.event_type}
+            instrument_matches = not performance_request.preferred_instrument or performance_request.preferred_instrument.lower() in provider.instrument.lower()
+            if not event_matches or not instrument_matches:
+                continue
 
-        if provider_available:
-            matched_provider = provider
-            break
+            provider_willing = True
+            slot_count = db.scalar(
+                select(func.count()).select_from(AvailabilitySlot).where(AvailabilitySlot.service_profile_id == provider.id)
+            ) or 0
+            if slot_count == 0:
+                provider_available = True
+            else:
+                try:
+                    requested_start = normalize_slot_datetime(datetime.fromisoformat(performance_request.event_datetime))
+                    provider_available = (db.scalar(
+                        select(func.count())
+                        .select_from(AvailabilitySlot)
+                        .where(AvailabilitySlot.service_profile_id == provider.id)
+                        .where(AvailabilitySlot.starts_at == requested_start)
+                        .where(AvailabilitySlot.is_reserved.is_(False))
+                    ) or 0) > 0
+                except ValueError:
+                    provider_available = False
+
+            if provider_available:
+                matched_provider = provider
+                break
 
     return {
         "id": performance_request.id,
@@ -1549,6 +1582,7 @@ def serialize_performance_request(db: Session, performance_request: PerformanceR
         "provider_instrument": matched_provider.instrument if matched_provider else "",
         "provider_available": provider_available,
         "provider_willing": provider_willing,
+        "accepted_at": performance_request.accepted_at,
     }
 
 
@@ -1556,8 +1590,11 @@ def serialize_performance_request(db: Session, performance_request: PerformanceR
 def create_performance_request(
     payload: PerformanceRequestCreate,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("CONSUMER")),
+    user: User = Depends(get_current_user),
 ) -> PerformanceRequest:
+    if user.role != "CONSUMER":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only consumers can request performances")
+
     musician = db.get(ServiceProfile, payload.musician_id) if payload.musician_id else None
     if payload.musician_id and musician is None:
         raise HTTPException(status_code=404, detail="Musician not found")
@@ -1567,20 +1604,18 @@ def create_performance_request(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Event date and time must be in ISO format") from exc
 
-    slot_count = (db.scalar(
-        select(func.count())
-        .select_from(AvailabilitySlot)
-        .where(AvailabilitySlot.service_profile_id == musician.id)
-    ) or 0) if musician else 0
     selected_slot: Optional[AvailabilitySlot] = None
-    if slot_count > 0:
+    if musician:
         selected_slot = db.scalar(
             select(AvailabilitySlot)
             .where(AvailabilitySlot.service_profile_id == musician.id)
             .where(AvailabilitySlot.starts_at == requested_start)
         )
         if selected_slot is None:
-            raise HTTPException(status_code=400, detail="Choose a published availability slot from the calendar")
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This service provider has no available slot at the selected date and time. Choose another provider or submit an open request.",
+            )
         if selected_slot.is_reserved:
             raise HTTPException(status_code=409, detail="This slot was just booked. Please choose another time slot.")
 
@@ -1599,6 +1634,123 @@ def create_performance_request(
     db.commit()
     db.refresh(performance_request)
     return serialize_performance_request(db, performance_request)
+
+
+@app.post("/api/performance-requests/{request_id}/accept", response_model=PerformanceRequestRead)
+def accept_performance_request(
+    request_id: int,
+    payload: PerformanceRequestAccept,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_service_provider),
+) -> dict:
+    performance_request = db.get(PerformanceRequest, request_id)
+    if performance_request is None or not performance_request.requester_email:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Performance request not found")
+    if performance_request.musician_id is not None or performance_request.accepted_at is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This performance request is no longer open")
+
+    profile = require_owned_service_profile(db, user.email, payload.profile_id)
+
+    try:
+        requested_start = normalize_slot_datetime(datetime.fromisoformat(performance_request.event_datetime))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The request date and time are invalid") from exc
+
+    slot = db.scalar(
+        select(AvailabilitySlot)
+        .where(AvailabilitySlot.service_profile_id == profile.id)
+        .where(AvailabilitySlot.starts_at == requested_start)
+        .where(AvailabilitySlot.is_reserved.is_(False))
+    )
+    outside_schedule = slot is None
+    if outside_schedule and not payload.accept_outside_schedule:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "outside_schedule",
+                "message": (
+                    "This request is outside this profile's published availability. "
+                    "Accepting it will schedule you outside your available slots. Continue?"
+                ),
+            },
+        )
+
+    accepted_at = datetime.utcnow()
+    if slot is not None:
+        slot_update = db.execute(
+            update(AvailabilitySlot)
+            .where(AvailabilitySlot.id == slot.id)
+            .where(AvailabilitySlot.is_reserved.is_(False))
+            .values(
+                is_reserved=True,
+                reserved_by_request_id=performance_request.id,
+                reserved_at=accepted_at,
+            )
+        )
+        if slot_update.rowcount != 1:
+            db.rollback()
+            if not payload.accept_outside_schedule:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": "outside_schedule",
+                        "message": (
+                            "This request is outside this profile's published availability. "
+                            "Accepting it will schedule you outside your available slots. Continue?"
+                        ),
+                    },
+                )
+            performance_request = db.get(PerformanceRequest, request_id)
+            if performance_request is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This performance request is no longer open",
+                )
+
+    request_update = db.execute(
+        update(PerformanceRequest)
+        .where(PerformanceRequest.id == performance_request.id)
+        .where(PerformanceRequest.musician_id.is_(None))
+        .where(PerformanceRequest.accepted_at.is_(None))
+        .values(musician_id=profile.id, accepted_at=accepted_at)
+    )
+    if request_update.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This performance request was just accepted")
+
+    db.commit()
+    db.refresh(performance_request)
+    return serialize_performance_request(db, performance_request)
+
+
+@app.delete("/api/performance-requests/{request_id}", response_model=ApiMessage)
+def delete_performance_request(
+    request_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ApiMessage:
+    if user.role != "CONSUMER":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only consumers can cancel performance requests")
+
+    performance_request = db.scalar(
+        select(PerformanceRequest)
+        .where(PerformanceRequest.id == request_id)
+        .where(PerformanceRequest.requester_email == normalize_email(user.email))
+    )
+    if performance_request is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Performance request not found")
+
+    reserved_slots = db.scalars(
+        select(AvailabilitySlot).where(AvailabilitySlot.reserved_by_request_id == performance_request.id)
+    ).all()
+    for slot in reserved_slots:
+        slot.is_reserved = False
+        slot.reserved_by_request_id = None
+        slot.reserved_at = None
+
+    db.delete(performance_request)
+    db.commit()
+    return ApiMessage(message="Performance request cancelled")
 
 
 @app.get("/api/service-providers/{provider_id}/availability-calendar", response_model=AvailabilityCalendarRead)

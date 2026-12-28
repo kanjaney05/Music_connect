@@ -93,11 +93,11 @@ function getDefaultRoute(role) {
 }
 
 function canAccessRole(role, allowedRoles) {
-  return role === 'ADMIN' || allowedRoles.includes(role)
+  return allowedRoles.includes(role)
 }
 
 function canRequestPerformance(role) {
-  return role === 'CONSUMER' || role === 'ADMIN'
+  return role === 'CONSUMER'
 }
 
 function formatAuthError(detail, fallbackMessage) {
@@ -193,6 +193,8 @@ function AppShell() {
   const [isSavingAvailability, setIsSavingAvailability] = useState(false)
   const [isSavingSupportIssue, setIsSavingSupportIssue] = useState(false)
   const [isLoadingAvailability, setIsLoadingAvailability] = useState(false)
+  const [deletingPerformanceRequestId, setDeletingPerformanceRequestId] = useState('')
+  const [acceptingPerformanceRequestId, setAcceptingPerformanceRequestId] = useState('')
   const [isAuthenticating, setIsAuthenticating] = useState(true)
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false)
   const [isContentWarningOpen, setIsContentWarningOpen] = useState(false)
@@ -246,6 +248,8 @@ function AppShell() {
     setIsSavingAvailability(false)
     setIsSavingSupportIssue(false)
     setIsLoadingAvailability(false)
+    setDeletingPerformanceRequestId('')
+    setAcceptingPerformanceRequestId('')
     setIsAuthModalOpen(false)
     setPendingContactProvider(null)
   }
@@ -546,14 +550,16 @@ function AppShell() {
 
       const isServiceProviderRole = currentUser.role === 'SERV-PROVIDER'
       const isAdminRole = currentUser.role === 'ADMIN'
-      const canManageAvailability = isServiceProviderRole || isAdminRole
-      const shouldLoadRequesterData = currentUser.role === 'CONSUMER' || isAdminRole || isServiceProviderRole
+      const canManageAvailability = isServiceProviderRole
+      const shouldLoadRequesterData = currentUser.role === 'CONSUMER' || isServiceProviderRole
       const supportIssuesEndpoint = isAdminRole ? '/api/support-issues' : '/api/support-issues/me'
 
       try {
         const requests = [
           fetch('/api/dashboard', { headers: getAuthHeaders() }),
-          fetch('/api/service-profiles/me', { headers: getAuthHeaders() }),
+          isServiceProviderRole
+            ? fetch('/api/service-profiles/me', { headers: getAuthHeaders() })
+            : Promise.resolve(null),
           fetch(supportIssuesEndpoint, { headers: getAuthHeaders() }),
           fetch('/api/public/service-providers'),
         ]
@@ -591,7 +597,11 @@ function AppShell() {
         const publicServiceProvidersResponse = responses[3]
         let loadedProfiles = []
 
-        if (profileResponse.ok) {
+        if (!profileResponse) {
+          setServiceProfiles([])
+          setActiveServiceProfile(null)
+          setProfileMessage('')
+        } else if (profileResponse.ok) {
           loadedProfiles = await profileResponse.json()
           setServiceProfiles(loadedProfiles)
 
@@ -704,7 +714,7 @@ function AppShell() {
     let ignore = false
 
     async function loadSelectedProviderAvailability() {
-      if (!currentUser || !canAccessRole(currentUser.role, ['CONSUMER', 'ADMIN'])) {
+      if (!currentUser || !canAccessRole(currentUser.role, ['CONSUMER'])) {
         if (!ignore) {
           setCustomerAvailabilityCalendar(emptyAvailabilityCalendar)
           setAvailabilityMessage('')
@@ -744,7 +754,7 @@ function AppShell() {
           setAvailabilityMessage(
             hasAnySlots
               ? `All times shown in ${calendarData.timezone_label}. This provider requires at least ${calendarData.travel_buffer_minutes} minutes between bookings.`
-              : 'No availability slots have been published for the next 30 days.',
+              : 'This provider has no available slots in the next 30 days. Choose another provider or select No preference to submit an open request.',
           )
         }
       } catch {
@@ -894,9 +904,9 @@ function AppShell() {
 
   const isServiceProvider = currentUser?.role === 'SERV-PROVIDER'
   const isAdmin = currentUser?.role === 'ADMIN'
-  const canManageAvailability = isServiceProvider || isAdmin
+  const canManageAvailability = isServiceProvider
   const showConsumerRequest = canRequestPerformance(currentUser?.role)
-  const showOwnProfile = Boolean(currentUser)
+  const showOwnProfile = currentUser?.role === 'SERV-PROVIDER'
 
   function goTo(path) {
     navigate(path)
@@ -1145,9 +1155,21 @@ function AppShell() {
     event.preventDefault()
     setMessage('')
 
-    const hasPublishedAvailability = requestForm.musician_id && Array.isArray(customerAvailabilityCalendar.days)
+    const hasMatchingAvailabilityCalendar =
+      String(customerAvailabilityCalendar.provider_id || '') === String(requestForm.musician_id)
+    const hasPublishedAvailability = requestForm.musician_id && hasMatchingAvailabilityCalendar && Array.isArray(customerAvailabilityCalendar.days)
       ? customerAvailabilityCalendar.days.some((day) => Array.isArray(day.slots) && day.slots.length > 0)
       : false
+
+    if (requestForm.musician_id && isLoadingAvailability) {
+      setMessage('Please wait for the selected provider’s availability to load.')
+      return
+    }
+
+    if (requestForm.musician_id && !hasPublishedAvailability) {
+      setMessage('This provider has no available slots. Choose another provider or submit an open request with No preference selected.')
+      return
+    }
 
     if (hasPublishedAvailability && !requestForm.event_datetime) {
       setMessage('Choose one of the provider\'s published time slots from the availability calendar.')
@@ -1216,6 +1238,112 @@ function AppShell() {
     }
 
     setMessage('Your performance request was submitted to the local musician list.')
+  }
+
+  async function handleDeletePerformanceRequest(performanceRequest) {
+    const confirmed = window.confirm(
+      'Cancel this performance request? Any reserved time slot will be made available again.',
+    )
+    if (!confirmed) {
+      return
+    }
+
+    setMessage('')
+    setDeletingPerformanceRequestId(String(performanceRequest.id))
+    try {
+      const response = await fetch(`/api/performance-requests/${performanceRequest.id}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      })
+      const payload = await response.json().catch(() => null)
+      if (!response.ok) {
+        setMessage(formatAuthError(payload?.detail, 'Could not cancel the performance request.'))
+        return
+      }
+
+      setPerformanceRequests((current) =>
+        current.filter((request) => String(request.id) !== String(performanceRequest.id)),
+      )
+      setMessage('Your performance request was cancelled.')
+
+      if (performanceRequest.musician_id && String(performanceRequest.musician_id) === String(requestForm.musician_id)) {
+        try {
+          const availabilityResponse = await fetch(
+            `/api/service-providers/${performanceRequest.musician_id}/availability-calendar?days=30`,
+            { headers: getAuthHeaders() },
+          )
+          if (!availabilityResponse.ok) {
+            setMessage('Request cancelled, but availability could not be refreshed. Please reload the page.')
+            return
+          }
+          setCustomerAvailabilityCalendar(await availabilityResponse.json())
+        } catch {
+          setMessage('Request cancelled, but availability could not be refreshed. Please reload the page.')
+        }
+      }
+    } catch {
+      setMessage('Unable to contact the server. Refresh the page before trying to cancel again.')
+    } finally {
+      setDeletingPerformanceRequestId('')
+    }
+  }
+
+  async function handleAcceptPerformanceRequest(performanceRequest, profileId) {
+    if (!profileId) {
+      setMessage('Select a service profile before accepting this request.')
+      return
+    }
+
+    setMessage('')
+    setAcceptingPerformanceRequestId(String(performanceRequest.id))
+    try {
+      const sendAcceptanceRequest = (acceptOutsideSchedule) =>
+        fetch(`/api/performance-requests/${performanceRequest.id}/accept`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...getAuthHeaders(),
+          },
+          body: JSON.stringify({ profile_id: profileId, accept_outside_schedule: acceptOutsideSchedule }),
+        })
+
+      let response = await sendAcceptanceRequest(false)
+      let payload = await response.json().catch(() => null)
+      let acceptedOutsideSchedule = false
+
+      if (response.status === 409 && payload?.detail?.code === 'outside_schedule') {
+        if (!window.confirm(payload.detail.message)) {
+          setMessage('The request was not accepted.')
+          return
+        }
+        acceptedOutsideSchedule = true
+        response = await sendAcceptanceRequest(true)
+        payload = await response.json().catch(() => null)
+      }
+
+      if (!response.ok) {
+        setMessage(formatAuthError(payload?.detail, 'Could not accept the performance request.'))
+        return
+      }
+
+      setPerformanceRequests((current) =>
+        current.map((request) => String(request.id) === String(performanceRequest.id) ? payload : request),
+      )
+      setMessage(
+        acceptedOutsideSchedule
+          ? 'Performance request accepted outside your published availability.'
+          : 'Performance request accepted.',
+      )
+      try {
+        await refreshServiceProfileCalendar(profileId, serviceProfiles)
+      } catch {
+        setMessage('Request accepted, but availability could not be refreshed. Reload the page to update the calendar.')
+      }
+    } catch {
+      setMessage('Unable to contact the server. Refresh the page to check whether the request was accepted.')
+    } finally {
+      setAcceptingPerformanceRequestId('')
+    }
   }
 
   async function handleServiceProfileSubmit(event) {
@@ -1566,9 +1694,11 @@ function AppShell() {
                 <NavLink className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')} to="/musicians">
                   Local musicians
                 </NavLink>
-                <NavLink className={({ isActive }) => (isActive ? 'nav-link nav-link-accent active' : 'nav-link nav-link-accent')} to="/request-performance">
-                  {isServiceProvider ? 'Performance Requests' : 'Request a performance'}
-                </NavLink>
+                {currentUser?.role === 'CONSUMER' || isServiceProvider ? (
+                  <NavLink className={({ isActive }) => (isActive ? 'nav-link nav-link-accent active' : 'nav-link nav-link-accent')} to="/request-performance">
+                    {isServiceProvider ? 'Performance Requests' : 'Request a performance'}
+                  </NavLink>
+                ) : null}
                 <button className="button secondary slim-button nav-button" type="button" onClick={handleLogout}>
                   Sign out
                 </button>
@@ -1593,7 +1723,6 @@ function AppShell() {
                     onContactProvider={handleContactProvider}
                     publicServiceProviders={publicServiceProviders}
                     performanceRequests={performanceRequests}
-                    serviceProfiles={serviceProfiles}
                   />
                 }
               />
@@ -1611,7 +1740,7 @@ function AppShell() {
               <Route
                 path="/my-profile"
                 element={
-                  <RouteGuard currentUser={currentUser} allowedRoles={["CONSUMER", "SERV-PROVIDER", "ADMIN"]} redirectTo={getDefaultRoute(currentUser?.role)}>
+                  <RouteGuard currentUser={currentUser} allowedRoles={["SERV-PROVIDER"]} redirectTo={getDefaultRoute(currentUser?.role)}>
                     <ManageServiceProfilePage
                       profileForm={serviceProfileForm}
                       setProfileForm={updateServiceProfileForm}
@@ -1626,7 +1755,6 @@ function AppShell() {
                       preferredEventTypes={providerEventTypes}
                       canManageAvailability={canManageAvailability}
                       serviceProfiles={serviceProfiles}
-                      performanceRequests={performanceRequests}
                       publicServiceProviders={publicServiceProviders}
                       selectedServiceProfileId={selectedServiceProfileId}
                       onSelectServiceProfile={handleSelectServiceProfile}
@@ -1677,7 +1805,7 @@ function AppShell() {
               <Route
                 path="/request-performance"
                 element={
-                  <RouteGuard currentUser={currentUser} allowedRoles={["CONSUMER", "SERV-PROVIDER", "ADMIN"]} redirectTo={getDefaultRoute(currentUser?.role)}>
+                  <RouteGuard currentUser={currentUser} allowedRoles={["CONSUMER", "SERV-PROVIDER"]} redirectTo={getDefaultRoute(currentUser?.role)}>
                     <RequestPerformancePage
                       requestForm={requestForm}
                       setRequestForm={setRequestForm}
@@ -1690,6 +1818,12 @@ function AppShell() {
                       availabilityMessage={availabilityMessage}
                       isLoadingAvailability={isLoadingAvailability}
                       onSubmit={handleRequestSubmit}
+                      onDeleteRequest={handleDeletePerformanceRequest}
+                      deletingRequestId={deletingPerformanceRequestId}
+                      acceptingRequestId={acceptingPerformanceRequestId}
+                      onAcceptRequest={handleAcceptPerformanceRequest}
+                      serviceProfiles={serviceProfiles}
+                      selectedServiceProfileId={selectedServiceProfileId}
                     />
                   </RouteGuard>
                 }

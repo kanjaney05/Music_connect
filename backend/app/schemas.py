@@ -293,6 +293,11 @@ class PerformanceRequestCreate(PerformanceRequestBase):
     pass
 
 
+class PerformanceRequestAccept(BaseModel):
+    profile_id: int
+    accept_outside_schedule: bool = False
+
+
 class PerformanceRequestRead(PerformanceRequestBase):
     model_config = ConfigDict(from_attributes=True)
 
@@ -301,6 +306,7 @@ class PerformanceRequestRead(PerformanceRequestBase):
     provider_instrument: str = ""
     provider_available: bool = False
     provider_willing: bool = False
+    accepted_at: Optional[datetime] = None
 
 
 class DashboardResponse(BaseModel):

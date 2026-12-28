@@ -123,6 +123,7 @@ class PerformanceRequest(Base):
     preferred_instrument: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     event_datetime: Mapped[str] = mapped_column(String(40), nullable=False)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    accepted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
 

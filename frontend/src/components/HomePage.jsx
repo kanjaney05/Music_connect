@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+import { formatPerformanceDateTime } from './formatPerformanceDateTime'
+
 export default function HomePage({
   dashboard,
   isLoading,
@@ -11,11 +13,9 @@ export default function HomePage({
   onContactProvider,
   onContentWarning,
   performanceRequests = [],
-  serviceProfiles = [],
   isLanding = false,
 }) {
   const isConsumer = currentUser?.role === 'CONSUMER'
-  const isServiceProvider = currentUser?.role === 'SERV-PROVIDER'
   const [audienceForm, setAudienceForm] = useState({
     event_id: '',
     provider_id: '',
@@ -65,37 +65,6 @@ export default function HomePage({
           Number(right.provider_available && right.provider_willing) - Number(left.provider_available && left.provider_willing),
       )
     : []
-
-  const providerProfiles = isServiceProvider ? serviceProfiles : []
-  const providerTableRows = providerProfiles.map((profile) => {
-    const profileRequests = performanceRequests.filter(
-      (performanceRequest) => String(performanceRequest.musician_id) === String(profile.id),
-    )
-    const upcomingEvents = profileRequests
-      .filter((performanceRequest) => new Date(performanceRequest.event_datetime).getTime() >= Date.now())
-      .sort((left, right) => new Date(left.event_datetime) - new Date(right.event_datetime))
-    const pastEvents = profileRequests
-      .filter((performanceRequest) => new Date(performanceRequest.event_datetime).getTime() < Date.now())
-      .sort((left, right) => new Date(right.event_datetime) - new Date(left.event_datetime))
-    const publicProfile = publicServiceProviders.find((provider) => String(provider.id) === String(profile.id))
-
-    return {
-      profile,
-      upcomingEvents,
-      pastEvents,
-      requestCount: profileRequests.length,
-      averageRating: publicProfile?.average_rating || 0,
-      ratingCount: publicProfile?.rating_count || 0,
-    }
-  })
-
-  function formatEvent(performanceRequest) {
-    const eventLabel =
-      performanceRequest.event_type === 'Other event' && performanceRequest.other_event
-        ? performanceRequest.other_event
-        : performanceRequest.event_type
-    return `${eventLabel} · ${performanceRequest.event_datetime}`
-  }
 
   function formatLocation(provider) {
     const locationParts = [provider.city, provider.state].filter((part) => typeof part === 'string' && part.trim())
@@ -213,18 +182,27 @@ export default function HomePage({
                   performanceRequest.event_type === 'Other event' && performanceRequest.other_event
                     ? performanceRequest.other_event
                     : performanceRequest.event_type
-                const hasMatch = performanceRequest.provider_available && performanceRequest.provider_willing
+                const eventDateTime = formatPerformanceDateTime(performanceRequest.event_datetime)
+                const isAccepted = Boolean(performanceRequest.accepted_at)
+                const hasMatch = isAccepted || (performanceRequest.provider_available && performanceRequest.provider_willing)
 
                 return (
                   <article className={`event-card ${hasMatch ? 'event-card-highlighted' : ''}`} key={performanceRequest.id}>
                     <div className="event-topline">
                       <h3>{eventLabel}</h3>
-                      <span className="status-pill">{hasMatch ? 'Provider available' : 'Finding a provider'}</span>
+                      <span className="status-pill">
+                        {isAccepted ? 'Accepted by provider' : hasMatch ? 'Provider available' : 'Finding a provider'}
+                      </span>
                     </div>
-                    <p className="event-date">{performanceRequest.event_datetime}</p>
+                    <div className="event-date-time">
+                      <p><strong>Date:</strong> {eventDateTime.date}</p>
+                      <p><strong>Time:</strong> {eventDateTime.time}</p>
+                    </div>
                     <p>
                       {performanceRequest.provider_name
-                        ? `${performanceRequest.provider_name} can take this request.`
+                        ? isAccepted
+                          ? `${performanceRequest.provider_name} accepted your request.`
+                          : `${performanceRequest.provider_name} can take this request.`
                         : 'No matching available provider yet.'}
                     </p>
                     {performanceRequest.preferred_instrument ? (
@@ -238,77 +216,6 @@ export default function HomePage({
               <article className="loading-state public-empty-state">You have not requested an event yet.</article>
             )}
           </div>
-        </section>
-      ) : null}
-      {isServiceProvider ? (
-        <section className="card list-card section-anchor provider-home-table-card">
-          <div className="section-head">
-            <p className="eyebrow">Provider dashboard</p>
-            <h2>Your profiles and performance history</h2>
-          </div>
-          {providerTableRows.length > 0 ? (
-            <div className="provider-table-wrap">
-              <table className="provider-home-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Summary</th>
-                    {providerTableRows.map(({ profile }) => (
-                      <th scope="col" key={profile.id}>
-                        {profile.full_name}
-                        <span>{profile.instrument}</span>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <th scope="row">Upcoming events</th>
-                    {providerTableRows.map(({ profile, upcomingEvents }) => (
-                      <td key={profile.id}>
-                        {upcomingEvents.length > 0 ? (
-                          <ul>
-                            {upcomingEvents.map((performanceRequest) => (
-                              <li key={performanceRequest.id}>{formatEvent(performanceRequest)}</li>
-                            ))}
-                          </ul>
-                        ) : 'None scheduled'}
-                      </td>
-                    ))}
-                  </tr>
-                  <tr>
-                    <th scope="row">Average user rating</th>
-                    {providerTableRows.map(({ profile, averageRating, ratingCount }) => (
-                      <td key={profile.id}>
-                        {ratingCount > 0 ? `${averageRating.toFixed(1)} / 5 (${ratingCount})` : 'No ratings yet'}
-                      </td>
-                    ))}
-                  </tr>
-                  <tr>
-                    <th scope="row">Service requests</th>
-                    {providerTableRows.map(({ profile, requestCount }) => (
-                      <td key={profile.id}>{requestCount}</td>
-                    ))}
-                  </tr>
-                  <tr>
-                    <th scope="row">Past events performed</th>
-                    {providerTableRows.map(({ profile, pastEvents }) => (
-                      <td key={profile.id}>
-                        {pastEvents.length > 0 ? (
-                          <ul>
-                            {pastEvents.map((performanceRequest) => (
-                              <li key={performanceRequest.id}>{formatEvent(performanceRequest)}</li>
-                            ))}
-                          </ul>
-                        ) : 'None recorded'}
-                      </td>
-                    ))}
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="loading-state">Create a service profile to see your provider dashboard.</p>
-          )}
         </section>
       ) : null}
       </div>

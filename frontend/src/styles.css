@@ -590,6 +590,20 @@ textarea {
   color: var(--muted);
 }
 
+.event-date-time {
+  display: grid;
+  gap: 0.15rem;
+  color: var(--muted);
+}
+
+.event-date-time p {
+  margin: 0;
+}
+
+.event-date-time strong {
+  color: var(--ink);
+}
+
 .spotlight h2 {
   margin: 0;
   font-size: 1.45rem;
